@@ -55,6 +55,13 @@ func TestExport(t *testing.T) {
 			expected:      "export key='value; touch pwned.txt'\n",
 			expectedQuiet: "key='value; touch pwned.txt'\n",
 		},
+		"zsh equals expansion in value": {
+			env: map[string]string{
+				"key": "=true",
+			},
+			expected:      "export key='=true'\n",
+			expectedQuiet: "key='=true'\n",
+		},
 		"newline in value": {
 			env: map[string]string{
 				"key": "value\nnewline",
@@ -140,13 +147,13 @@ func TestGitHubMaskWrapper(t *testing.T) {
 				"API_TOKEN":  "token123",
 			},
 			expected: []string{
-				"echo \"::add-mask::token123\"",
-				"echo \"::add-mask::my-secret-value\"",
+				"printf '%s\\n' ::add-mask::token123",
+				"printf '%s\\n' ::add-mask::my-secret-value",
 				"export API_TOKEN=token123",
 				"export SECRET_KEY=my-secret-value",
 			},
 			notExpected: []string{
-				">> $GITHUB_ENV",
+				">> \"$GITHUB_ENV\"",
 			},
 		},
 		"does not mask underscore-prefixed keys": {
@@ -155,13 +162,13 @@ func TestGitHubMaskWrapper(t *testing.T) {
 				"SECRET_KEY":  "secret-value",
 			},
 			expected: []string{
-				"echo \"::add-mask::secret-value\"",
+				"printf '%s\\n' ::add-mask::secret-value",
 				"export SECRET_KEY=secret-value",
 				"export _PUBLIC_KEY=public-value",
 			},
 			notExpected: []string{
-				"echo \"::add-mask::public-value\"",
-				">> $GITHUB_ENV",
+				"printf '%s\\n' ::add-mask::public-value",
+				">> \"$GITHUB_ENV\"",
 			},
 		},
 		"handles special characters in values": {
@@ -169,11 +176,11 @@ func TestGitHubMaskWrapper(t *testing.T) {
 				"SECRET": "value with spaces",
 			},
 			expected: []string{
-				"echo \"::add-mask::'value with spaces'\"",
+				"printf '%s\\n' '::add-mask::value with spaces'",
 				"export SECRET='value with spaces'",
 			},
 			notExpected: []string{
-				">> $GITHUB_ENV",
+				">> \"$GITHUB_ENV\"",
 			},
 		},
 		"empty map": {
@@ -229,8 +236,8 @@ func TestGitHubEnvExportWrapper(t *testing.T) {
 			},
 			trimUnderscore: false,
 			expected: []string{
-				"echo \"API_TOKEN=token123\" >> $GITHUB_ENV",
-				"echo \"SECRET_KEY=my-secret-value\" >> $GITHUB_ENV",
+				"printf '%s\\n' API_TOKEN=token123 >> \"$GITHUB_ENV\"",
+				"printf '%s\\n' SECRET_KEY=my-secret-value >> \"$GITHUB_ENV\"",
 				"export API_TOKEN=token123",
 				"export SECRET_KEY=my-secret-value",
 			},
@@ -244,7 +251,7 @@ func TestGitHubEnvExportWrapper(t *testing.T) {
 			},
 			trimUnderscore: false,
 			expected: []string{
-				"echo \"_PUBLIC_KEY=public-value\" >> $GITHUB_ENV",
+				"printf '%s\\n' _PUBLIC_KEY=public-value >> \"$GITHUB_ENV\"",
 				"export _PUBLIC_KEY=public-value",
 			},
 			notExpected: []string{
@@ -257,10 +264,10 @@ func TestGitHubEnvExportWrapper(t *testing.T) {
 			},
 			trimUnderscore: true,
 			expected: []string{
-				"echo \"PUBLIC_KEY=public-value\" >> $GITHUB_ENV",
+				"printf '%s\\n' PUBLIC_KEY=public-value >> \"$GITHUB_ENV\"",
 			},
 			notExpected: []string{
-				"echo \"_PUBLIC_KEY=public-value\" >> $GITHUB_ENV",
+				"printf '%s\\n' _PUBLIC_KEY=public-value >> \"$GITHUB_ENV\"",
 				"::add-mask::",
 			},
 		},
@@ -326,20 +333,20 @@ func TestCombinedGitHubWrappers(t *testing.T) {
 	t.Log(output)
 
 	// Should mask the secret but not the public value
-	if !strings.Contains(output, "echo \"::add-mask::secret-value\"") {
+	if !strings.Contains(output, "printf '%s\\n' ::add-mask::secret-value") {
 		t.Errorf("output missing mask command for secret-value")
 	}
 
-	if strings.Contains(output, "echo \"::add-mask::public-value\"") {
+	if strings.Contains(output, "printf '%s\\n' ::add-mask::public-value") {
 		t.Errorf("output should not mask public-value (underscore-prefixed)")
 	}
 
 	// Should export to GITHUB_ENV with trimmed key names
-	if !strings.Contains(output, "echo \"PUBLIC_KEY=public-value\" >> $GITHUB_ENV") {
+	if !strings.Contains(output, "printf '%s\\n' PUBLIC_KEY=public-value >> \"$GITHUB_ENV\"") {
 		t.Errorf("output missing GITHUB_ENV export with trimmed underscore for PUBLIC_KEY")
 	}
 
-	if !strings.Contains(output, "echo \"SECRET_KEY=secret-value\" >> $GITHUB_ENV") {
+	if !strings.Contains(output, "printf '%s\\n' SECRET_KEY=secret-value >> \"$GITHUB_ENV\"") {
 		t.Errorf("output missing GITHUB_ENV export for SECRET_KEY")
 	}
 

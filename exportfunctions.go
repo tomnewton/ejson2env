@@ -12,13 +12,14 @@ import (
 )
 
 // ExportEnv writes the passed environment values to the passed
-// io.Writer.
+// io.Writer as POSIX shell code. When using eval, pass the output as a single,
+// double-quoted argument to prevent word splitting and filename expansion.
 func ExportEnv(w io.Writer, values map[string]string) {
 	export(w, "export ", values)
 }
 
 // ExportQuiet writes the passed environment values to the passed
-// io.Writer in %s=%s format.
+// io.Writer in %s=%s format, with the same shell quoting requirements as ExportEnv.
 func ExportQuiet(w io.Writer, values map[string]string) {
 	export(w, "", values)
 }
@@ -35,91 +36,75 @@ func TrimLeadingUnderscoreExportWrapper(exportfunc ExportFunction) ExportFunctio
 	}
 }
 
-// GitHubMaskWrapper wraps an export function to output GitHub Actions
-// mask commands before exporting. This prevents secret values from appearing
-// in GitHub Actions logs. Only masks values for keys that don't start with
-// underscore (public values are not masked).
+// GitHubMaskWrapper emits shell commands that register secret values with
+// the runner before the wrapped exporter runs. Underscore keys are public.
 func GitHubMaskWrapper(exportfunc ExportFunction) ExportFunction {
 	return func(w io.Writer, values map[string]string) {
-		// Get sorted keys for deterministic output
-		keys := make([]string, 0, len(values))
-		for k := range values {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-
-		// Output mask commands for non-underscore-prefixed keys
-		for _, key := range keys {
-			value := values[key]
-
-			if !strings.HasPrefix(key, "_") {
-				rawValue := strings.Map(func(r rune) rune {
-					if unicode.IsControl(r) && r != '\n' {
-						return -1
-					}
-					return r
-				}, value)
-				if _, err := fmt.Fprintf(w, "echo \"::add-mask::%s\"\n", shellescape.Quote(rawValue)); err != nil {
+		for _, key := range sortedKeys(values) {
+			if strings.HasPrefix(key, "_") {
+				continue
+			}
+			value := printableValue(values[key])
+			if value != "" {
+				// GitHub workflow command data uses percent escapes.
+				data := strings.NewReplacer("%", "%25", "\n", "%0A").Replace(value)
+				if _, err := fmt.Fprintf(w, "printf '%%s\\n' %s\n", shellescape.Quote("::add-mask::"+data)); err != nil {
 					fmt.Fprintf(os.Stderr, "ejson2env failed to write mask command: %v\n", err)
+					return
 				}
 			}
 		}
-
-		// Call the wrapped export function
 		exportfunc(w, values)
 	}
 }
 
-// GitHubEnvExportWrapper wraps an export function to export variables to
-// $GITHUB_ENV for use in subsequent workflow steps.
-// The trimUnderscore parameter indicates whether to trim leading underscores
-// from key names when exporting to GITHUB_ENV.
+// GitHubEnvExportWrapper emits shell commands to append values to the runner's
+// environment file. Match the names used by --trim-underscore when requested.
 func GitHubEnvExportWrapper(exportfunc ExportFunction, trimUnderscore bool) ExportFunction {
 	return func(w io.Writer, values map[string]string) {
-		// Get sorted keys for deterministic output
-		keys := make([]string, 0, len(values))
-		for k := range values {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-
-		// Export to GITHUB_ENV for all keys
-		for _, key := range keys {
-			value := values[key]
-
-			exportKey := key
+		for _, key := range sortedKeys(values) {
+			name := key
 			if trimUnderscore {
-				exportKey = strings.TrimLeft(key, "_")
+				name = strings.TrimLeft(key, "_")
 			}
-
-			filteredValue := strings.Map(func(r rune) rune {
-				if unicode.IsControl(r) && r != '\n' {
-					return -1
+			if !validKey(name) {
+				continue
+			}
+			value := printableValue(values[key])
+			record := name + "=" + value
+			if strings.Contains(value, "\n") {
+				// The runner treats a line equal to the delimiter as the end.
+				delimiter := "EJSON_EOF"
+				lines := "\n" + value + "\n"
+				for strings.Contains(lines, "\n"+delimiter+"\n") {
+					delimiter += "_"
 				}
-				return r
-			}, value)
-
-			if _, err := fmt.Fprintf(w, "echo \"%s=%s\" >> $GITHUB_ENV\n", exportKey, shellescape.Quote(filteredValue)); err != nil {
+				record = name + "<<" + delimiter + "\n" + value + "\n" + delimiter
+			}
+			if _, err := fmt.Fprintf(w, "printf '%%s\\n' %s >> \"$GITHUB_ENV\"\n", shellescape.Quote(record)); err != nil {
 				fmt.Fprintf(os.Stderr, "ejson2env failed to write GITHUB_ENV export: %v\n", err)
+				return
 			}
 		}
-
-		// Call the wrapped export function
 		exportfunc(w, values)
 	}
+}
+
+func sortedKeys(values map[string]string) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func export(w io.Writer, prefix string, values map[string]string) {
-	keys := make([]string, 0, len(values))
-	for k := range values {
+	for _, k := range sortedKeys(values) {
 		if !validKey(k) {
-			fmt.Fprintf(os.Stderr, "ejson2env blocked invalid key")
+			fmt.Fprintln(os.Stderr, "ejson2env blocked invalid key")
 			continue
 		}
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
 		value := filteredValue(values[k])
 		if _, err := fmt.Fprintf(w, "%s%s=%s\n", prefix, k, value); err != nil {
 			fmt.Fprintf(os.Stderr, "ejson2env failed to write export: %v\n", err)
@@ -127,26 +112,35 @@ func export(w io.Writer, prefix string, values map[string]string) {
 	}
 }
 
+// validKey accepts only POSIX shell names. Keys are validated when the file is
+// read, but options such as --trim-underscore rewrite them afterwards, and an
+// empty or otherwise invalid name here would change what the shell executes.
 func validKey(k string) bool {
-	for _, r := range k {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-' {
-			return false
-		}
-	}
-	return true
+	return validIdentifierPattern.MatchString(k)
 }
 
-func filteredValue(v string) string {
+func printableValue(v string) string {
 	printable := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && r != '\n' {
+		// Tabs and newlines are safe inside the single quotes the exporter emits.
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
 			return -1
 		}
 		return r
 	}, v)
 
 	if printable != v {
-		fmt.Fprintf(os.Stderr, "ejson2env trimmed control characters from value")
+		fmt.Fprintln(os.Stderr, "ejson2env trimmed control characters from value")
 	}
 
-	return shellescape.Quote(printable)
+	return printable
+}
+
+func filteredValue(v string) string {
+	quoted := shellescape.Quote(printableValue(v))
+	// shellescape leaves '=' unquoted, but zsh expands a leading '=' in an
+	// assignment value to the corresponding command path.
+	if strings.HasPrefix(quoted, "=") {
+		return "'" + quoted + "'"
+	}
+	return quoted
 }

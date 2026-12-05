@@ -30,55 +30,28 @@ Would result in the following output:
 export SECRET_SHELL_VARIABLE=<decrypted data>
 ```
 
-You can then have your shell evaluate this output:
+You can then have your shell evaluate this output. Keep the command substitution double-quoted to prevent word splitting and filename expansion before `eval` parses the output:
 
 ```shell
-$ eval $(ejson2env test.ejson)
+$ eval "$(ejson2env test.ejson)"
 ```
 
-## Using ejson2env
+## EJSON v2 and GitHub Actions
 
-`ejson2env`'s usage information is described in it's included `--help` flag.
+This fork reads legacy v1 files and post-quantum v2 files. To create a v2 key with ejson 1.7.0, run `ejson keygen --pqc -w` and use its public key as `_public_key`. The command writes the private key under its `ejv2-` key ID in the key directory. Point `--keydir` or `EJSON_KEYDIR` at that directory, or supply the private key with `--key-from-stdin`.
 
-## Installing ejson2env
+In a GitHub Actions shell step, capture the generated shell code before evaluating it so a decryption error fails the step:
 
-`ejson2env` is available through a number of different routes and package managers. If you plan on modifying `ejson2env`, it is suggested that you install via `go get`.
-
-### Go
-
-`ejson2env` can be installed using the regular `go install` tool:
-
-```shell
-$ go install github.com/Shopify/ejson2env/v2/cmd/ejson2env@latest
+```sh
+exports=$(ejson2env --gh-mask-sensitive --gh-export-to-env secrets.ejson) || exit 1
+eval "$exports"
 ```
 
-You can then find the compiled binary in `$GOPATH/bin`
+`--gh-mask-sensitive` registers each secret with the runner before exporting it. Underscore-prefixed keys are public, including when `--trim-underscore` is used. Add `--gh-export-to-env` to make the variables available to subsequent steps.
 
-### Debian Package
+## Installing the fork
 
-You can download the latest version of the Debian package from [the releases page](https://github.com/Shopify/ejson2env/releases).
-
-Install the downloaded package by calling:
-
-```shell
-$ dpkg -i ejson2env_1.0.3_amd64.deb
-```
-
-### RubyGems
-
-You can install `ejson2env` using Ruby's Gem tool:
-
-```shell
-$ gem install ejson2env
-```
-
-### Homebrew
-
-Provided your install of Homebrew is configured to pull from [Shopify's Homebrew repo](https://github.com/shopify/homebrew-shopify), you can install `ejson2env` by calling:
-
-```shell
-$ brew install ejson2env
-```
+Download the binary, OS package, or Ruby gem for your platform from the [fork’s GitHub releases](https://github.com/tomnewton/ejson2env/releases).
 
 ## Contributing
 

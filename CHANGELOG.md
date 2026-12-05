@@ -1,3 +1,22 @@
+# 0.2.0
+
+* Read post-quantum EJSON v2 files with ejson 1.7.0. Both v1 and v2 work with the key directory or a private key on stdin.
+* Keep the fork’s `--gh-mask-sensitive` and `--gh-export-to-env` flags. Masking and environment-file export now preserve spaces, tabs, and multiline values.
+
+# 2.1.0
+
+* Read environment variables from EJSON v2 files using EJSON 1.7.0. Existing v1 files remain supported.
+
+# 2.0.10
+
+* Security: release binaries are built with Go 1.27.4 and golang.org/x/crypto v0.59.0, and embed ejson v1.6.0 in place of v1.3.3. This fixes the Go standard library and golang.org/x/crypto advisories that `govulncheck -mode=binary` reports for 2.0.9.
+
+# 2.0.9
+
+* Security: keys are re-validated as POSIX shell names when exported, so `--trim-underscore` can no longer turn a key such as `_` into an empty name. In quiet mode an empty name produced a line beginning with `=`, which zsh runs as a command even under `eval "$(...)"`.
+* Security: the documented shell invocation now quotes the command substitution, `eval "$(ejson2env ...)"`. Existing callers must update their invocation; upgrading the binary does not change caller shell code.
+* Values containing tabs or beginning with `=` are no longer altered.
+
 # 2.0.8 
 
 Adds sanitization to output during decryption.
